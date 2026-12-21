@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>A股短线复盘看板 · 涨停 × 人气</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="top-row">
+    <div class="brand"><i class="mark"></i>A股短线复盘看板<small>涨停 × 人气</small></div>
+    <div class="mode-switch" id="modeSwitch">
+      <button class="mode-btn active" data-view="limit">涨停监控 <span class="badge" id="badgeLimit">—</span></button>
+      <button class="mode-btn" data-view="hot">人气汇总 <span class="badge" id="badgeHot">—</span></button>
+    </div>
+    <div class="hctl">
+      <select id="datePicker" aria-label="选择交易日" class="date-input"><option value="">跟随最新</option></select>
+      <button class="rbtn" id="refreshBtn" title="检查是否有新快照"><span class="ico">⟳</span> 刷新</button>
+      <button class="auto-btn on" id="autoBtn" title="控制本页轮询，不影响后台采集">自动检查</button>
+      <div class="status-meta"><span class="status-pill" id="modePill">正在读取</span><span id="updateTime"></span></div>
+    </div>
+  </div>
+  <nav class="subtabs" id="subtabs" aria-label="看板视图"></nav>
+</header>
+<main class="wrap">
+  <div class="context" id="context" role="status"></div>
+  <div class="notice" id="notice" role="alert" hidden></div>
+  <section id="setup" hidden></section>
+  <div id="dashboard" hidden>
+    <section class="kpi-grid" id="kpiGrid"></section>
+    <section class="toolbar" id="toolbar">
+      <div class="search"><span class="ico">⌕</span><input id="searchInput" type="search" placeholder="搜索代码、名称、行业或概念" aria-label="搜索股票或板块"></div>
+      <div id="filterGroup"></div>
+      <button class="fbtn csv-btn" id="csvBtn">导出当前结果</button>
+      <div class="hint" id="rowHint"></div>
+    </section>
+    <section class="card">
+      <div class="tbox" id="viewContainer"></div>
+      <div class="legend" id="legendBar"></div>
+    </section>
+  </div>
+</main>
+<div class="toast" aria-live="polite" id="toast"></div>
+<script src="./mode.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>
