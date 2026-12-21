@@ -1,0 +1,38 @@
+name: Check data source
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/check-source.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install --quiet -r requirements.txt
+      - name: Check provider without saving or displaying quotes
+        shell: bash
+        run: |
+          python - <<'PY'
+          import contextlib, datetime, io, sys
+          import trading, market
+          try:
+              with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                  day, phase, current = trading.plan(datetime.datetime.now(trading.SHANGHAI), manual=True)
+                  obj = market.collect(day, current)
+          except Exception as e:
+              print('Primary pool unavailable:',type(e).__name__)
+              sys.exit(1)
+          print('Primary pool OK')
+          print('Secondary pools available:',obj['limit']['brokenCount'] is not None, obj['limit']['floorCount'] is not None)
+          print('Ranking and sectors available:',bool(obj['hots']['lists']),bool(obj['hots']['plates']))
+          PY
