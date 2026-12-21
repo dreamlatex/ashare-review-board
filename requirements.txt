@@ -1,0 +1,2 @@
+akshare==1.20.82
+requests>=2.31,<3
