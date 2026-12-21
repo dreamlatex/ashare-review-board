@@ -251,6 +251,9 @@ def _collect(day, current, ak):
         if lite:
             from fallback import rank_only, concept_spot
             em = optional("东财人气榜", lambda: rank_only(ak, day, by_code))
+            if em:
+                from quote_fill import fill
+                fill(em["items"], day)
         else:
             em = optional("东财人气榜", lambda: _em(ak, day))
         if em:
@@ -265,7 +268,8 @@ def _collect(day, current, ak):
                 lists.append(xq)
         if lite:
             plates = optional("新浪概念涨幅榜", lambda: concept_spot(ak, day)) or []
-            warnings.append("云端按东财人气名次展示，部分涨幅可能缺失。未采集概念成分，请看行业梯队。")
+            if em and any(i.get("pct") is None for i in em["items"]):
+                warnings.append("部分人气股缺少可核对的同日涨幅，已排除在涨幅统计之外。")
         else:
             plates = optional("东财概念涨幅榜", lambda: _boards(ak, day)) or []
             _memberships(ak, day, plates, by_code, warnings)

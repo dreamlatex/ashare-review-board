@@ -1,5 +1,5 @@
 // 本文件仅供交互演示。两个日期均为模拟数据。
-window.SAMPLE = {
+if(new URLSearchParams(location.search).get('demo')==='1') window.SAMPLE = {
   "2026-12-18": {
     "date": "2026-12-18",
     "capturedAt": "2026-12-18T15:10:05+08:00",

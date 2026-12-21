@@ -10,6 +10,8 @@ class LocalViewerTests(unittest.TestCase):
         public = (view.PROJECT / "docs" / "mode.js").read_bytes()
         local = view.resource(view.DEFAULT_OUTPUT, "/mode.js")[1]
         self.assertIn(b"window.SAMPLE", public)
+        self.assertIn(b"new URLSearchParams(location.search).get('demo')==='1'", public)
+        self.assertIn(b"?demo=1", view.resource(view.DEFAULT_OUTPUT, "/")[1])
         self.assertNotIn(b"PRIVATE_LOCAL", public)
         self.assertEqual(local, b"window.PRIVATE_LOCAL = true;")
         self.assertNotIn(b"window.SAMPLE", local)

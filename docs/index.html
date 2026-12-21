@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <title>A股短线复盘看板 · 涨停 × 人气</title>
-  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./style.css?v=3">
 </head>
 <body>
 <header class="topbar">
@@ -25,6 +25,8 @@
   <nav class="subtabs" id="subtabs" aria-label="看板视图"></nav>
 </header>
 <main class="wrap">
+  <div class="feed-info"><span id="feedNote">盘中约每 10 分钟采集一次，刷新仅检查已发布的快照。数据可能延迟。</span>
+    <a id="modeLink" href="?demo=1">模拟回放</a></div>
   <div class="context" id="context" role="status"></div>
   <div class="notice" id="notice" role="alert" hidden></div>
   <section id="setup" hidden></section>
@@ -33,7 +35,6 @@
     <section class="toolbar" id="toolbar">
       <div class="search"><span class="ico">⌕</span><input id="searchInput" type="search" placeholder="搜索代码、名称、行业或概念" aria-label="搜索股票或板块"></div>
       <div id="filterGroup"></div>
-      <button class="fbtn csv-btn" id="csvBtn">导出当前结果</button>
       <div class="hint" id="rowHint"></div>
     </section>
     <section class="card">
@@ -43,7 +44,7 @@
   </div>
 </main>
 <div class="toast" aria-live="polite" id="toast"></div>
-<script src="./mode.js"></script>
-<script src="./app.js"></script>
+<script src="./mode.js?v=3"></script>
+<script src="./app.js?v=3"></script>
 </body>
 </html>

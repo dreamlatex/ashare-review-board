@@ -7,10 +7,11 @@ const pct = x => (x > 0 ? '+' : '') + num(x,2,'%');
 const color = x => x > 0 ? 'up' : x < 0 ? 'down' : 'flat';
 const tag = (s,c) => `<span class="tag ${c}">${esc(s)}</span>`;
 const isDay = d => typeof d === 'string' && /^\d{4}-\d\d-\d\d$/.test(d);
-const sample = window.SAMPLE || null;
+const demoRequested=new URLSearchParams(location.search).get('demo')==='1' && !window.PRIVATE_LOCAL;
+const sample = demoRequested ? window.SAMPLE : null;
 const state = {view:'limit', tab:'detail', filter:'all', q:'', sort:'boards', order:-1,
   expanded:new Set(), focus:'', source:'', auto:true, picked:'', next:0};
-let data=null, model=null, busy=false, lastError='', controller, requestId=0, csvRows=[];
+let data=null, model=null, busy=false, lastError='', controller, requestId=0;
 function clock() {
   const t=new Date(Date.now()+8*3600000);
   const iso=t.toISOString();
@@ -27,13 +28,19 @@ function calculate(s) {
       !['close','intraday'].includes(s.phase) || !Array.isArray(s.limit.items) ||
       !Array.isArray(s.hots.lists) || !Array.isArray(s.hots.plates) || !Array.isArray(s.warnings) ||
       typeof s.capturedAt!=='string' || !Number.isFinite(Date.parse(s.capturedAt)) ||
-      (!sample && s.demo)) throw Error('快照字段或交易日校验失败');
-  const lists=s.hots.lists.filter(L=>L.items.length>0 && L.weight>0);
+      (!sample && s.demo) || !s.limit.items.length) throw Error('快照字段或交易日校验失败');
+  const lists=s.hots.lists.filter(L=>Array.isArray(L.items) && L.items.length>0 && Number.isFinite(L.weight) && L.weight>0);
+  if(new Set(lists.map(L=>L.key)).size!==lists.length)throw Error('人气榜重复');
+  for (const n of [s.limit.floorCount,s.limit.brokenCount]) {
+    if(n!=null && (!Number.isInteger(n)||n<0))throw Error('股池家数不符');
+  }
   const sumWeight=lists.reduce((n,L)=>n+L.weight,0);
   const limMap=new Map(), hotMap=new Map(), floor=new Set(s.limit.floorCodes||[]);
   const validCode=c=>/^(SH|SZ|BJ)\d{6}$/.test(c);
   for(const x of s.limit.items) {
     if(!validCode(x.code) || limMap.has(x.code) || floor.has(x.code)) throw Error('涨停池代码异常');
+    if(typeof x.firstTime!=='string'||typeof x.lastTime!=='string'||!Array.isArray(x.concepts)||
+      [x.openCount,x.boards,x.pct,x.sealAmt,x.totalCap,x.circCap].some(n=>n!=null&&!Number.isFinite(n)))throw Error('涨停字段异常');
     const isFlat=x.openCount===0 && x.firstTime==='09:25:00' && x.lastTime==='09:25:00';
     const names=x.concepts.map(c=>c.name);
     limMap.set(x.code,{...x,isFlat,opened:x.openCount>0, names, topics:names.join(' / ') || x.industry || '',
@@ -70,11 +77,25 @@ function calculate(s) {
   });
   const limits=[...limMap.values()];
   for (const x of limits) { x.hot=hotMap.get(x.code); x.score=x.hot?.score; }
-  return {lists,limits,hot,limMap,hotMap,N:lists.length,threshold:Math.max(2,lists.length-1),
+  return {lists,limits,hot,limMap,hotMap,hasTopics:limits.some(x=>x.names.length>0),N:lists.length,threshold:Math.max(2,lists.length-1),
           plates:s.hots.plates.map(p=>({...p,strength:Math.abs(p.pct)}))};
 }
-const tabs={limit:{detail:'涨停明细',ladder:'概念梯队',industry:'行业梯队'},
+const tabs={limit:{detail:'涨停明细',industry:'行业梯队',ladder:'概念梯队'},
   hot:{comp:'综合热度榜',reson:'多榜共振',diverge:'榜单分歧',plate:'概念板块',each:'分榜明细',about:'口径说明'}};
+function visibleTabs(){
+  const current={...tabs[state.view]};
+  if (state.view==='limit') {
+    if(!model.hasTopics)delete current.ladder;
+    if(!model.limits.some(x=>x.industry))delete current.industry;
+  } else {
+    if(model.N<2){
+      current.comp='个股人气榜';
+      for(const key of ['diverge','reson','each'])delete current[key];
+    }
+    if(!model.plates.length)delete current.plate;
+  }
+  return current;
+}
 function summary(){
   const k=data.limit, rows=model.limits, n=rows.length, N=model.N, all=model.hot;
   const card=(title,val,sub,cls='')=>`<div class="kpi ${cls}"><div class="k">${title}</div><div class="v">${val}</div><div class="x">${sub}</div></div>`;
@@ -100,9 +121,9 @@ function summary(){
     card('人气股跌停',N && k.floorCodes ? all.filter(x=>x.floor).length:'—','与跌停池匹配','down')+
     card('上涨 / 下跌',m?ps.filter(x=>x>0).length+' / '+ps.filter(x=>x<0).length:'—',`平盘 ${ps.filter(x=>x===0).length} · 缺值 ${all.length-m}`)+
     card('平均涨幅',pct(avg),`按 ${m} 只有效值计算`,color(avg))+
-    card('双榜及以上',N>1?all.filter(x=>x.appear>1).length:'—','至少两份有效榜单')+
-    card('全榜覆盖',N>1?all.filter(x=>x.appear===N).length:'—',N>1?`${N} 份榜单全部上榜`:'缺少可比较的榜单','link-card')+
-    card('多榜共振',N>1?all.filter(x=>x.appear>=model.threshold).length:'—',`至少 ${model.threshold} 份榜单上榜`);
+    (N>1?card('双榜及以上',all.filter(x=>x.appear>1).length,'至少两份有效榜单')+
+    card('全榜覆盖',all.filter(x=>x.appear===N).length,`${N} 份榜单全部上榜`,'link-card')+
+    card('多榜共振',all.filter(x=>x.appear>=model.threshold).length,`至少 ${model.threshold} 份榜单上榜`):'');
 }
 const fmtBoard=x=>tag(x.boardText,x.boards>=3?'board-hi':'board');
 const sub=s=>`<span class="sub-val">${s}</span>`;
@@ -168,12 +189,10 @@ function groups(rows){
   }
   const items=[...map.values()].sort((a,b)=>b.stocks.length-a.stocks.length||b.pct-a.pct);
   $('rowHint').textContent=`共 ${items.length} 组`;
-  csvRows=[['分组','板块涨幅','代码','股票','连板','首封','封单（亿）']];
   if(!items.length) return empty(rows.length?'本次没有可用的分组资料，请查看涨停明细。':'没有符合筛选条件的标的。');
   return '<div class="ladder-grid">'+items.map(g=>`<div class="ladder-card">
     <div class="ladder-head"><span class="ladder-title">${esc(g.name)}</span><span class="pct ${color(g.pct)}">${industry?'':pct(g.pct)}</span><b>${g.stocks.length} 家</b></div>
     <div class="ladder-stocks">${g.stocks.sort((a,b)=>b.boards-a.boards||a.firstTime.localeCompare(b.firstTime)).map(x=>{
-      csvRows.push([g.name,pct(g.pct),x.code,x.name,x.boardText,x.firstTime,x.sealAmt]);
       return `<div class="ladder-item"><div>${fmtBoard(x)} <button class="name" data-goto="${x.code}">${esc(x.name)}</button>${x.hot?tag('热','hot'):''}</div>
         <span>${esc(x.firstTime.slice(0,5))} · ${num(x.sealAmt,2,' 亿')}</span></div>`;
     }).join('')}</div></div>`).join('')+'</div>';
@@ -187,50 +206,47 @@ const notes={
 function table(rows,cols,stocks=true){
   sortRows(rows);
   $('rowHint').textContent=`共 ${rows.length} ${stocks?'只':'个板块'}`;
-  csvRows=[cols.map(c=>c[1])];
   if(!rows.length) return empty('暂无符合条件的记录。');
   const headings=cols.map(([key,label,fmt,cls=''])=>`<th class="${cls} ${key===state.sort?'act':''}" title="${esc(notes[key]||'点击排序')}" data-sort="${key}">${label}<span class="ar">${key!==state.sort?'↕':state.order>0?'▲':'▼'}</span></th>`).join('');
   return `<table><thead><tr>${headings}</tr></thead><tbody>${rows.map(x=>{
-    csvRows.push(cols.map(([k,l,f,c,exporter])=>exporter?exporter(x):x[k]));
     return `<tr class="data-row ${x.code===state.focus?'highlight-row':''}" id="row-${esc(x.code)}">${cols.map(([k,l,f,c])=>`<td class="${c||''}">${f?f(x):esc(x[k])}</td>`).join('')}</tr>`+
        (stocks && state.expanded.has(x.code)?detail(x.code,cols.length):'');
   }).join('')}</tbody></table>`;
 }
 function explanatory(){
-  return `<div class="note"><h4>股池与时间</h4><p>时间按北京时间显示，采集时间为本次任务开始时间。多个接口依次请求，各字段可能存在时间差。收盘归档只记录该交易日的一次盘后快照。公开演示使用模拟数据。</p>
+  return `<div class="note"><h4>股池与时间</h4><p>时间按北京时间显示，采集时间为本次任务开始时间。多个接口依次请求，各字段可能存在时间差。收盘归档只记录该交易日的一次盘后快照。${sample?'当前为模拟演示。':'盘中按约 10 分钟的目标间隔采集，任务排队和数据源延迟可能拉长实际间隔。'}</p>
   <p>涨跌停标志以同一交易日的对应股池为准。封板率为涨停家数除以涨停与炸板家数之和。缺失或无法确认的值显示为“—”。疑似一字板需要首封和末封均为 09:25，且开板次数为 0。仅凭这些字段无法确认全天最低价。</p>
   <h4>榜单和热度</h4>
   <p>有效榜单及权重　${model.lists.map(L=>esc(L.name)+' '+num(100*L.weight/model.lists.reduce((n,l)=>n+l.weight,0),0,'%')).join('　')||'无'}</p>
   <p>热度分按有效榜单权重计算。每份榜单得分为 100 × [1 − (名次 − 1) ÷ 榜单长度]，未上榜计 0。可用来源变化时不宜跨日直接比较。上榜数统计榜单份数，同一平台可有多份榜单。</p>
   <p>共识度取 100 ÷ (1 + 名次总体标准差 ÷ 7) 四舍五入。分歧视图按名次标准差降序排列，仅展示上榜至少两次的标的。共振要求上榜至少两次，且最多缺席一份有效榜单。</p>
-  <h4>板块范围</h4><p>演示保留附件的示例板块。采集器取东财概念涨幅前 12 名，尝试关联前 5 名的成分股。概念梯队仅统计匹配到的股票，行业梯队单独统计。关联概念不代表涨停原因。</p>
+  <h4>板块范围</h4><p>${sample?'板块、个股与行业均为演示样例。':window.PRIVATE_LOCAL?'本机采集以实际获取的板块和成分为准。':'行业梯队按东方财富涨停池的所属行业汇总。新浪概念榜提供板块行情，不用于推断股票所属概念。'}关联板块不代表涨停原因。</p>
   <p>本页用于数据展示与学习，不提供买卖信号。</p></div>`;
 }
 function content(){
-  csvRows=[];
   const tab=state.tab;
-  const name=['name','名称 / 代码',stockName,'l stockcol',x=>x.name+' '+x.code];
-  const change=['pct','涨跌幅',x=>`<b class="pct ${color(x.pct)}">${pct(x.pct)}</b>`,'',x=>pct(x.pct)];
-  const rank=['rank','名次',x=>`<span class="rank top${x.rank}">${x.rank}</span>`,'l'];
+  const name=['name','名称 / 代码',stockName,'l stockcol'];
+  const change=['pct','涨跌幅',x=>`<b class="pct ${color(x.pct)}">${pct(x.pct)}</b>`];
+  const rank=['rank','名次',x=>`<span class="rank top${Number.isInteger(x.rank)?x.rank:0}">${esc(x.rank)}</span>`,'l'];
   const heat=['score','热度分',x=>bar(x.score)];
   const appear=['appear','上榜数',x=>`<span class="dots">${model.lists.map(L=>`<i title="${esc(L.name)}" class="dot ${x.positions.has(L.key)?'ok':''}"></i>`).join('')}</span>　${x.appear}`];
-  const linked=['boards','涨停 / 封单',x=>x.limit?fmtBoard(x.limit)+sub(esc(x.limit.firstTime)+' · '+num(x.limit.sealAmt,2,' 亿')):'—','l',
-    x=>x.limit?x.limit.boardText+' / '+num(x.limit.sealAmt,2,' 亿'):''];
+  const linked=['boards','涨停 / 封单',x=>x.limit?fmtBoard(x.limit)+sub(esc(x.limit.firstTime)+' · '+num(x.limit.sealAmt,2,' 亿')):'—','l'];
   if(state.view==='limit'){
     const rows=filtered(model.limits);
     if(tab!=='detail')return groups(rows);
-    return table(rows,[['boards','连板 / 统计',x=>fmtBoard(x)+sub(esc(x.stat||'')),'l',x=>[x.boardText,x.stat].filter(Boolean).join(' / ')],
+    return table(rows,[['boards','连板 / 统计',x=>fmtBoard(x)+sub(esc(x.stat||'')),'l'],
       name,change,['price','最新价',x=>num(x.price)],
-      ['totalCap','总 / 流通市值',x=>num(x.totalCap,1,' 亿')+sub(num(x.circCap,1,' 亿')),'',x=>num(x.totalCap,2,' 亿')+' / '+num(x.circCap,2,' 亿')],
-      ['topics','关联概念 / 行业',x=>`<div class="reason-cell" title="${esc(x.topics)}">${x.names.slice(0,3).map(n=>`<span class="reason-pill">${esc(n)}</span>`).join('')||'—'}</div>${sub(esc(x.industry||''))}`,'l',x=>[...x.names,x.industry].filter(Boolean).join('/')],
-      ['firstTime','首封 / 末封',x=>esc(x.firstTime)+sub(esc(x.lastTime)+(x.opened?tag('开板 '+x.openCount+' 次','open'):'')),'',x=>x.firstTime+' / '+x.lastTime+' · 开板 '+(x.openCount??'—')+' 次'],
-      ['sealAmt','封单 / 占比',x=>'<b>'+num(x.sealAmt,2,' 亿')+'</b>'+sub(num(x.ratio,2,'%')),'',x=>num(x.sealAmt,2,' 亿')+' / '+num(x.ratio,2,'%')],
-      ['score','人气热度',x=>x.hot?bar(x.hot.score)+sub(`${x.hot.appear} 榜 · 最佳 #${x.hot.best}`):'—']]);
+      ['totalCap','总 / 流通市值',x=>num(x.totalCap,1,' 亿')+sub(num(x.circCap,1,' 亿'))],
+      ['topics',model.hasTopics?'关联概念 / 行业':'所属行业',x=>!model.hasTopics?esc(x.industry||'—'):`<div class="reason-cell" title="${esc(x.topics)}">${x.names.slice(0,3).map(n=>`<span class="reason-pill">${esc(n)}</span>`).join('')||'—'}</div>${sub(esc(x.industry||''))}`,'l'],
+      ['firstTime','首封 / 末封',x=>esc(x.firstTime)+sub(esc(x.lastTime)+(x.opened?tag('开板 '+x.openCount+' 次','open'):''))],
+      ['sealAmt','封单 / 占比',x=>'<b>'+num(x.sealAmt,2,' 亿')+'</b>'+sub(num(x.ratio,2,'%'))],
+      ...(model.N?[['score','人气热度',x=>x.hot?bar(x.hot.score)+sub(model.N===1?'第 '+x.hot.best+' 名':`${x.hot.appear} 榜 · 最佳 #${x.hot.best}`):'—']]:[])]);
   }
   if(tab==='about')return explanatory();
-  if(tab==='plate')return table(filtered(model.plates),[rank,['name','概念板块',x=>'<b>'+esc(x.name)+'</b>'+sub(esc(x.code)),'l',x=>x.name+' '+x.code],change,
-    ['hot_tag','热度标记',x=>esc(x.hot_tag||'—')],['tag','涨停家数',x=>esc(x.tag||'—')],
-    ['strength','相对强度',x=>bar(x.strength*100/Math.max(...model.plates.map(p=>p.strength),0.001)),'',x=>num(x.strength*100/Math.max(...model.plates.map(p=>p.strength),0.001),1)]],false);
+  if(tab==='plate')return table(filtered(model.plates),[rank,['name','概念板块',x=>'<b>'+esc(x.name)+'</b>'+sub(esc(x.code)),'l'],change,
+    ...(model.plates.some(x=>x.hot_tag)?[['hot_tag','热度标记',x=>esc(x.hot_tag||'—')]]:[]),
+    ...(model.plates.some(x=>x.tag)?[['tag','涨停家数',x=>esc(x.tag||'—')]]:[]),
+    ['strength','相对强度',x=>bar(x.strength*100/Math.max(...model.plates.map(p=>p.strength),0.001))]],false);
   if(!model.N)return empty('该快照没有可用的人气榜，涨停明细仍可查看。');
   if((tab==='diverge'||tab==='reson') && model.N<2)return empty('只有一份有效榜单，无法比较多榜共振与分歧。');
   if(tab==='each'){
@@ -240,6 +256,8 @@ function content(){
     return `<div class="chips">${chips}</div>`+table(filtered(rows),[rank,name,change,appear,heat,linked]);
   }
   const rows=filtered(model.hot).filter(x=>tab==='reson'?x.appear>=model.threshold:tab==='diverge'?x.appear>=2:true);
+  if(model.N===1)return table(rows,[rank,name,change,heat,linked,
+    ...(model.hot.some(x=>x.industry)?[['industry','涨停股行业',x=>esc(x.industry||'—'),'l']]:[])]);
   return table(rows,[rank,name,heat,appear,['best','最佳'],['avg','均位',x=>num(x.avg,1)],
     ['consensus','共识度'],...(tab==='diverge'?[['sd','名次标准差',x=>num(x.sd,2)]]:[]),change,linked,
     ['topics','概念 / 行业',x=>`<span class="cpt" title="${esc(x.topics)}">${esc(x.topics||'—')}</span>`,'l']]);
@@ -301,7 +319,10 @@ function render() {
   $('badgeLimit').textContent=model.limits.length;
   $('badgeHot').textContent=model.N?model.hot.length:'—';
   document.querySelectorAll('[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===state.view));
-  $('subtabs').innerHTML=Object.entries(tabs[state.view]).map(([k,v])=>
+  const visible=visibleTabs();
+  if(!Object.hasOwn(visible,state.tab))reset(state.view);
+  $('kpiGrid').classList.toggle('compact',state.view==='hot'&&model.N<2);
+  $('subtabs').innerHTML=Object.entries(visible).map(([k,v])=>
     `<button class="subtab ${state.tab===k?'on':''}" data-tab="${k}">${v}</button>`).join('');
   $('kpiGrid').innerHTML=summary();
   $('toolbar').hidden=state.tab==='about';
@@ -310,7 +331,6 @@ function render() {
   const box=$('viewContainer'),top=box.scrollTop,left=box.scrollLeft;
   box.innerHTML=content();
   box.scrollTop=top;box.scrollLeft=left;
-  $('csvBtn').disabled=csvRows.length<2;
   $('legendBar').textContent=state.tab==='about'?'所有时间均为北京时间。':
    (state.tab==='ladder'||state.tab==='industry'?'点击股票名称查看明细。分组统计仅覆盖有对应标签的股票。':
    state.tab==='plate'?'相对强度按板块涨跌幅绝对值与榜内最大值之比计算。':'点击表头排序，点击股票名称展开详情。红涨绿跌，短横线代表缺失。')+
@@ -346,8 +366,8 @@ function initDemo(){
   menu(Object.keys(sample).sort().reverse());
 }
 async function json(path,signal){
-  if(!window.PRIVATE_LOCAL || !['127.0.0.1','localhost'].includes(location.hostname))throw Error('仅本机服务可读行情');
-  const res=await fetch('./data/'+path,{signal,cache:'no-store',credentials:'omit',redirect:'error'});
+  if(!/^(?:latest|index|history\/\d{4}-\d\d-\d\d)\.json$/.test(path))throw Error('无效日期');
+  const res=await fetch('./data/'+path+'?t='+Date.now(),{signal,mode:'same-origin',cache:'no-store',credentials:'omit',redirect:'error'});
   if(!res.ok)throw Error('行情读取失败（HTTP '+res.status+'）');
   return res.json();
 }
@@ -363,23 +383,29 @@ async function refresh(manual=false) {
   const ctl=controller,timeout=setTimeout(()=>ctl.abort(),9000);
   busy=true;$('refreshBtn').disabled=true;$('refreshBtn').classList.add('loading');
   try{
-    const [s,index]=await Promise.all([json(picked?'history/'+picked+'.json':'latest.json',ctl.signal),
-      json('index.json',ctl.signal).catch(()=>null)]);
+    const [snapshot,archive]=await Promise.allSettled([json(picked?'history/'+picked+'.json':'latest.json',ctl.signal),
+      json('index.json',ctl.signal)]);
     if(id!==requestId)return;
+    const dates=archive.value?.dates;
+    if(Array.isArray(dates))menu([...new Set([...dates,picked].filter(isDay))].sort().reverse());
+    if(snapshot.status==='rejected')throw snapshot.reason;
+    const s=snapshot.value;
     if(picked && (picked!==s.date || s.phase!=='close'))throw Error('请求日期与归档不符');
     if(!picked && data && (s.date<data.date || s.date===data.date && s.capturedAt<data.capturedAt)) throw Error('忽略较旧的快照');
     const calc=calculate(s);
-    if(Array.isArray(index?.dates))menu(index.dates);
     if(data?.date!==s.date)state.expanded.clear();
     const unchanged=data?.capturedAt===s.capturedAt;
     model=calc;data=s;lastError='';render();
+    if(!Array.isArray(dates))flash('暂时无法刷新历史日期列表');
     if(manual)flash(unchanged?'暂时没有更新的快照':'已读取快照');
   } catch(err) {
     if(id!==requestId)return;
     lastError=(err.name==='AbortError'?'读取超时':'无法取得有效快照')+(data?'，保留上次成功的数据。':'。');
     if(!data) {
       $('dashboard').hidden=true;$('setup').hidden=false;
-      $('setup').innerHTML='<h2>等待本机采集</h2>请确认采集命令已成功生成快照，再点刷新。此处不会显示演示数据。';
+      $('setup').innerHTML=picked?'<h2>暂时无法读取此日归档</h2>可选择其他日期或切回「跟随最新」。':
+        window.PRIVATE_LOCAL?'<h2>等待本机采集</h2>请确认采集命令已生成快照，再点刷新。':
+        '<h2>等待行情快照</h2>暂时没有可用的最新行情。页面会自动检查更新，也可以从顶部选择已归档的交易日。';
     }
   } finally {
     clearTimeout(timeout);
@@ -401,27 +427,14 @@ function reset(view,tab){
   state.order=state.sort==='rank'?1:-1;
   $('viewContainer').scrollTop=0;$('viewContainer').scrollLeft=0;
 }
-function download(){
-  if(csvRows.length<2)return;
-  const field=x=>{
-    let v=String(x??'');
-    if(typeof x==='string' && /^[\s]*[=+@-]/.test(v) && !/^[+-]?\d+(\.\d+)?%?$/.test(v))v="'"+v;
-    return '"'+v.replace(/"/g,'""')+'"';
-  };
-  const blob=new Blob(['\ufeff'+csvRows.map(r=>r.map(field).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});
-  const a=document.createElement('a');a.href=URL.createObjectURL(blob);
-  a.download=(sample?'模拟_':'')+tabs[state.view][state.tab]+'_'+data.date+'_'+data.capturedAt.slice(11,16).replace(':','')+'.csv';
-  a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);
-}
 $('datePicker').onchange=e=>{
   state.picked=e.target.value;state.expanded.clear();lastError='';
   data=null;model=null;$('dashboard').hidden=true;$('badgeLimit').textContent=$('badgeHot').textContent='—';
-  $('subtabs').innerHTML='';paintStatus();refresh();
+  $('setup').hidden=true;$('subtabs').innerHTML='';paintStatus();return refresh();
 };
 $('searchInput').oninput=e=>{state.q=e.target.value.trim();$('viewContainer').scrollTop=0;render()};
 $('refreshBtn').onclick=()=>refresh(true);
 $('autoBtn').onclick=()=>{if(sample)return play();state.auto=!state.auto;if(state.auto)state.next=0;tick()};
-$('csvBtn').onclick=download;
 document.addEventListener('click',e=>{
   const b=e.target.closest('button,th[data-sort]');if(!b||!model)return;
   const d=b.dataset;
@@ -439,8 +452,16 @@ document.addEventListener('click',e=>{
   } else return;
   render();
 });
-if(sample)initDemo();
-else {
+if(window.PRIVATE_LOCAL){
+  $('modeLink').hidden=true;
+  $('feedNote').textContent='本机行情由本地采集进程更新，刷新仅检查最新快照。';
+}
+if(demoRequested) {
+  $('modeLink').href='./';$('modeLink').textContent='返回真实行情';
+  $('feedNote').textContent='模拟回放 · 所有数据均为示例。';
+  if(!sample)throw Error('未找到模拟数据');
+  initDemo();
+} else {
   setInterval(tick,1000);
   setInterval(paintStatus,30000);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)tick()});

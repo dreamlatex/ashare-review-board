@@ -85,6 +85,8 @@ def _download(day, phase, current, now):
              source="东方财富、雪球 · AKShare" if extra else "东方财富 · AKShare")
     if any("新浪" in str(p.get("hot_tag", "")) for p in s["hots"]["plates"]):
         s["source"] = s["source"].replace("东方财富", "东方财富、新浪")
+    if any(i.get("quoteSource") == "腾讯行情" for L in s["hots"]["lists"] for i in L.get("items", [])):
+        s["source"] = s["source"].replace("东方财富", "东方财富、腾讯")
     s["hots"]["date"] = day
     return s
 
