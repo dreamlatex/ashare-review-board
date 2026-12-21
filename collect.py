@@ -83,6 +83,8 @@ def _download(day, phase, current, now):
     extra = any(item.get("key") == "xq_tweet" for item in s["hots"]["lists"])
     s.update(version=1, phase=phase, capturedAt=started.isoformat(timespec="seconds"),
              source="东方财富、雪球 · AKShare" if extra else "东方财富 · AKShare")
+    if any("新浪" in str(p.get("hot_tag", "")) for p in s["hots"]["plates"]):
+        s["source"] = s["source"].replace("东方财富", "东方财富、新浪")
     s["hots"]["date"] = day
     return s
 

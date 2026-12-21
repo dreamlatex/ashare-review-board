@@ -20,6 +20,8 @@ jobs:
           cache: pip
       - run: python -m pip install --quiet -r requirements.txt
       - name: Check provider without saving or displaying quotes
+        env:
+          MARKET_LIGHT: "1"
         shell: bash
         run: |
           python - <<'PY'
@@ -35,4 +37,9 @@ jobs:
           print('Primary pool OK')
           print('Secondary pools available:',obj['limit']['brokenCount'] is not None, obj['limit']['floorCount'] is not None)
           print('Ranking and sectors available:',bool(obj['hots']['lists']),bool(obj['hots']['plates']))
+          import re
+          for warning in obj['warnings']:
+              err = re.search(r'（([A-Za-z0-9_]+)）', warning)
+              if err:
+                  print('Unavailable source:', warning[:3], err.group(1))
           PY

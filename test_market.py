@@ -42,13 +42,24 @@ class MarketTest(unittest.TestCase):
     def setUp(self):
         self.api = fake_source()
         self.today = self.enterContext(patch.object(market, "_today", return_value=DAY))
-        self.enterContext(patch.dict(os.environ, {"MARKET_XQ": "0"}))
+        self.enterContext(patch.dict(os.environ, {"MARKET_XQ": "0", "MARKET_LIGHT": "0"}))
         self.enterContext(patch.object(market.time, "sleep"))
 
     def get(self, day=DAY, current=True):
         data = market.collect(day, current, self.api)
         json.dumps(data, allow_nan=False, ensure_ascii=False)
         return data
+
+    def test_stop_at_quota(self):
+        class Push2RateLimitError(OSError):
+            pass
+        for err in [Push2RateLimitError(), OSError()]:
+            if type(err) is OSError:
+                err.response = Mock(status_code=429)
+            src = Mock(side_effect=err)
+            with self.assertRaises(OSError):
+                market._records(src, retry=True)
+            src.assert_called_once()
 
     def test_snapshot(self):
         data = self.get()

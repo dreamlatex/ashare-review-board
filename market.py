@@ -50,8 +50,9 @@ def _records(fn, *, day=None, retry=False, **kwargs):
         kwargs["date"] = day.replace("-", "")
     try:
         frame = fn(**kwargs)
-    except OSError:
-        if not retry:
+    except OSError as failure:
+        if (not retry or type(failure).__name__ == "Push2RateLimitError" or
+                getattr(getattr(failure, "response", None), "status_code", None) == 429):
             raise
         time.sleep(1)
         frame = fn(**kwargs)
@@ -246,7 +247,12 @@ def _collect(day, current, ak):
 
     lists, plates = [], []
     if current and day == _today():
-        em = optional("东财人气榜", lambda: _em(ak, day))
+        lite = os.environ.get("MARKET_LIGHT") == "1"
+        if lite:
+            from fallback import rank_only, concept_spot
+            em = optional("东财人气榜", lambda: rank_only(ak, day, by_code))
+        else:
+            em = optional("东财人气榜", lambda: _em(ak, day))
         if em:
             lists.append(em)
             if len(em["items"]) < 100:
@@ -257,8 +263,12 @@ def _collect(day, current, ak):
                 if em:
                     em["weight"], xq["weight"] = 0.8, 0.2
                 lists.append(xq)
-        plates = optional("东财概念涨幅榜", lambda: _boards(ak, day)) or []
-        _memberships(ak, day, plates, by_code, warnings)
+        if lite:
+            plates = optional("新浪概念涨幅榜", lambda: concept_spot(ak, day)) or []
+            warnings.append("云端按东财人气名次展示，部分涨幅可能缺失。未采集概念成分，请看行业梯队。")
+        else:
+            plates = optional("东财概念涨幅榜", lambda: _boards(ak, day)) or []
+            _memberships(ak, day, plates, by_code, warnings)
         if day != _today():
             warnings.append("采集跨越午夜，已移除无法按日期查询的榜单和板块。")
             lists, plates = [], []
