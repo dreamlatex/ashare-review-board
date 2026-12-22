@@ -1,5 +1,6 @@
 """验证实际站点组装路径，行情源由内存数据替代。"""
 from datetime import datetime
+from io import BytesIO
 from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
@@ -40,8 +41,27 @@ class PublicationTests(TestCase):
         self.assertFalse(json.loads((data/"history/2026-12-18.json").read_text())["hots"]["lists"])
         self.assertEqual(len(json.loads((data/"latest.json").read_text())["hots"]["lists"]), 1)
         self.calls.reset_mock()
-        self.assertFalse(publish.assemble(self.archive,self.site.parent/"retry"))
-        self.assertTrue(publish.assemble(self.archive,self.site.parent/"manual",manual=True))
+        with patch.object(publish, "urlopen", side_effect=lambda url,timeout: BytesIO(
+                (data / url.split("/data/")[1]).read_bytes())) as reads:
+            self.assertFalse(publish.assemble(self.archive,self.site.parent/"retry"))
+            self.assertEqual(reads.call_count, 3)
+            self.assertTrue(publish.assemble(self.archive,self.site.parent/"manual",manual=True))
+            self.assertEqual(reads.call_count, 3)
+        self.calls.assert_not_called()
+
+    def test_retry_republishes_archive_when_pages_is_stale_or_unreachable(self):
+        self.assertTrue(publish.assemble(self.archive, self.site))
+        self.calls.reset_mock()
+        self.at("2026-12-21 15:47")
+        saved = (self.archive/"2026-12-21.json").read_bytes()
+        cases = [[BytesIO(b"old")], [BytesIO(saved), BytesIO(b"old")],
+                 [BytesIO(saved), BytesIO(saved), BytesIO(b'{"dates":[]}')], [TimeoutError()]]
+        for i, responses in enumerate(cases):
+            retry = self.site.parent / f"retry-{i}"
+            with patch.object(publish, "urlopen", side_effect=responses):
+                self.assertTrue(publish.assemble(self.archive, retry))
+            self.assertEqual((retry/"data/latest.json").read_bytes(), saved)
+            self.assertEqual((self.archive/"2026-12-21.json").read_bytes(), saved)
         self.calls.assert_not_called()
 
     def test_open_then_failure(self):

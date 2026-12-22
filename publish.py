@@ -4,14 +4,32 @@ from __future__ import annotations
 import argparse
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, time
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
 import shutil
 import sys
+from urllib.request import urlopen
 
 import collect
 import trading
+
+
+def published(dest):
+    """定时补跑时核对公开站点，线上结果只用于决定是否跳过部署。"""
+    root = "https://dreamlatex.github.io/ashare-review-board/data/"
+    expected = dest.read_bytes()
+    try:
+        for path in ("latest.json", f"history/{dest.name}"):
+            with urlopen(root + path, timeout=8) as response:
+                if response.read(len(expected) + 1) != expected:
+                    return False
+        with urlopen(root + "index.json", timeout=8) as response:
+            dates = json.loads(response.read(131072))["dates"]
+        return isinstance(dates, list) and dates[:1] == [dest.stem]
+    except (OSError, HTTPException, ValueError, KeyError, TypeError):
+        return False
 
 
 def checked(path):
@@ -59,11 +77,9 @@ def assemble(archive, site, *, manual=False):
     if dest.exists():
         if phase != "close":
             return False
-        if not manual:
-            # 盘后补跑仅在首次归档失败时才取数。
-            checked(dest)
-            return False
         snap = checked(dest)
+        if not manual and published(dest):
+            return False
     else:
         snap = collect._download(day, phase, current, stamp)
         if phase == "close":

@@ -9,12 +9,17 @@ on:
       - '*.py'
       - 'requirements.txt'
   schedule:
-    # UTC. 北京时间 09:31–11:31，13:01–14:51；盘后 15:06，15:23、16:15 补跑。
-    - cron: '31,41,51 1 * * 1-5'
-    - cron: '1,11,21,31,41,51 2,5,6 * * 1-5'
-    - cron: '1,11,21,31 3 * * 1-5'
-    - cron: '6,23 7 * * 1-5'
-    - cron: '15 8 * * 1-5'
+    # 北京时间。盘中每 10 分钟，盘后再核对线上快照。
+    - cron: '31,41,51 9 * * 1-5'
+      timezone: Asia/Shanghai
+    - cron: '1,11,21,31,41,51 10,13,14 * * 1-5'
+      timezone: Asia/Shanghai
+    - cron: '1,11,21,31 11 * * 1-5'
+      timezone: Asia/Shanghai
+    - cron: '6,23,47 15 * * 1-5'
+      timezone: Asia/Shanghai
+    - cron: '15 16 * * 1-5'
+      timezone: Asia/Shanghai
 permissions: {}
 concurrency:
   group: market-pages
